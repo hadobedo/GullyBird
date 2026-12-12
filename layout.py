@@ -49,7 +49,7 @@ assert TOWER_D % WAVE_D == WAVE_D % SCROLL == 0
 assert COLS * COL_W == W and COL_W <= TOWER_D - TOWER_W, 'two pipes must never occupy the same strip'
 assert (ROWS - 1) * BIRD_STEP + (LAYERS - 1) * FINE + BIRD_H == LAND_Y
 
-app = App(name='Gully Bird', slug='gullybird', glyph='audio_play', about=ABOUT, credits=CREDITS, no_credits=(0,),
+app = App(name='Gully Bird', slug='gullybird', glyph='audio_play', icon=os.path.join(ART, 'icon.png'), about=ABOUT, credits=CREDITS, no_credits=(0,),
           version='0.1', changes='First release',
           description='Fly a gull through the gaps between beach towers. One button.', **look.app_args())
 look.use(app, {0: app.name})

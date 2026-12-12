@@ -3,7 +3,7 @@ APP := gullybird
 APP_CFLAGS := -DPHONE_LIVE_PAGE=0 -DPHONE_LIVE_PAD=1 -DPHONE_TICK_S=0.0167
 include FruitBasket/sdk/app.mk
 
-$(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json: FruitBasket/apps/author.py art/coast.png art/sun.png $(wildcard art/gull_*.png)
+$(B)/screen.h $(B)/app_gen.h $(B)/pictures.h $(B)/app.json: FruitBasket/apps/author.py art/icon.png art/coast.png art/sun.png $(wildcard art/gull_*.png)
 $(B)/$(APP).elf: Makefile
 $(B)/inc_gen.h: | $(B)/app.json
 
