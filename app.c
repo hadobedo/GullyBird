@@ -31,6 +31,7 @@
 
 enum { READY, PLAY, DEAD, PAUSED };
 static int g_state = READY;
+static int g_tap_pending;
 static double g_y = START_Y, g_acc, g_tprev, g_tdead, g_bob;   // g_y: the bird's top in units (g_py * 3 in play)
 static int g_py = 246;            // the bird's top in reFlappy px (whole pixels)
 static double g_pv, g_pg = 1.0;   // its speed (px/frame) and gravity (px/frame^2)
@@ -204,9 +205,16 @@ static void tap(double now) {
 
 void app_tick(double now) {
     int field = phone_live_picture_supported(), visible = phone_live_picture_visible();
-    if (g_state == PLAY && (!phone_live() || phone_shown() == 0 || (field && !visible))) g_state = PAUSED;
+    int on_game_page = phone_live() && phone_shown() != 0 && (!field || visible);
+    if (g_state == PLAY && !on_game_page) g_state = PAUSED;
+    // Cross also posts a phone event. Only use it when there's no fresh pad sample.
     uint16_t held, pressed;
-    if (phone_pad_state(&held, &pressed) && (pressed & PHONE_PAD_CROSS)) tap(now);
+    int pad = phone_pad_state(&held, &pressed);
+    if (on_game_page && (pad ? pressed & PHONE_PAD_CROSS : g_tap_pending)) {
+        if (g_state == READY) phone_log("first flap: %s", pad ? "DualSense" : "tap");
+        tap(now);
+    }
+    g_tap_pending = 0;
 
     g_acc += now - g_tprev; g_tprev = now;
     if (g_acc > MAX_STEPS * PDT) g_acc = MAX_STEPS * PDT;
@@ -226,8 +234,8 @@ void app_event(int ev) {
         if (ev != PHONE_EV_SHOWN && g_state == PLAY) g_state = PAUSED;
         g_sent = -1;                  // the host may show the built-in pictures again
         g_field_step = -1;
-    } else if (ev == EV_GULLYBIRD_TAP && !(phone_host_caps() & PH_CAP_PAD)) {
-        tap(now);   // Cross also posts this event. Never count it twice.
+    } else if (ev == EV_GULLYBIRD_TAP) {
+        g_tap_pending = 1;
     }
     push(now);
 }

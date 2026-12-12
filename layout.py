@@ -44,7 +44,6 @@ BLOCKS = FIELD // 4
 PATCH = 16                  # 16 BC7 blocks (64 texels) across, a pipe plus its offset into the first block
 assert (PATCH - 1) * W >= TOWER_W * BLOCKS and PATCH * W <= TOWER_D * BLOCKS
 GAP_H, GAP_B0, GAP_BSTEP, NGAP = 288, 603, 69, 7   # gap bottoms 603..1017
-RING = 10
 assert PHASES * SCROLL == TOWER_D
 assert TOWER_D % WAVE_D == WAVE_D % SCROLL == 0
 assert COLS * COL_W == W and COL_W <= TOWER_D - TOWER_W, 'two pipes must never occupy the same strip'
@@ -156,7 +155,10 @@ def gull(i, layer):
 
 @app.screen
 def screen():
-    kids = [box('RECT_Sea', SEA, 0, LAND_Y, W, FIELD_H - LAND_Y),
+    # Phonekit gives entry focus to the first direct button with a focus binding.
+    # Keep its marker transparent and behind the game so About doesn't light up.
+    kids = [rect('RECT_Focus', color=INK, alpha=0, binding=focus_binding()),
+            box('RECT_Sea', SEA, 0, LAND_Y, W, FIELD_H - LAND_Y),
             box('RECT_Foam', LIT, 0, LAND_Y, W, 9, alpha=90),
             box('RECT_Shallow', LIT, 0, LAND_Y + 9, W, 21, alpha=28),
             box('RECT_Deep', SKY, 0, LAND_Y + 90, W, 50, alpha=36)]
@@ -176,13 +178,7 @@ def screen():
                        color=col, size=pt(28), halign='CENTER', wrap=True, rich=True, binding=bind_text(TEXT(1))),
                  label('TXT_Best' + sh, ' ', 'WIDGET_SUBHEADER_TEXT', LP(ha='HALIGN_CENTER', m=(0, pt(84) + d, 0, 0)),
                        color=col, size=pt(17), halign='CENTER', binding=bind_text(TEXT(2)))]
-    # The whole field is a button for hosts without direct pad input.
-    ring = [rect('RECT_Ring_%s' % s, color='COLOR_PURE_WHITE', lp=lp_, binding=focus_binding())
-            for s, lp_ in (('T', LP(h=RING)), ('B', LP(h=RING, va='VALIGN_BOTTOM')),
-                           ('L', LP(w=RING, ha='HALIGN_LEFT', va='VALIGN_STRETCH')),
-                           ('R', LP(w=RING, ha='HALIGN_RIGHT', va='VALIGN_STRETCH')))]
-    kids.append(panel('PAN_Tap', ring, FILL(), [focusable(), selectable(event('GULLYBIRD_TAP'))]))
-    return panel('PAN_Field', kids, LP(h=FIELD_H))
+    return panel('PAN_Field', kids, LP(h=FIELD_H), [focusable(), selectable(event('GULLYBIRD_TAP'))])
 
 
 def geom_h(path):
@@ -230,21 +226,6 @@ def pipe(x, g):
     return im
 
 
-def edge_block(block, alpha):
-    """Mode 6 shares one index for colour and opacity, smearing the black edge into the sky.
-    Mode 5 keeps the two RGB endpoints and gives opacity its own two-bit index."""
-    v = int.from_bytes(block, 'little')
-    out = 32 | ((v >> 7) & ((1 << 42) - 1)) << 8   # mode 5, no rotation, six 7-bit RGB values
-    color = ((v >> 64) & 7) | (v >> 67 << 4)       # expand the first 3-bit index to 4 bits
-    flip = alpha[0] >= 128   # the first index of each palette has one bit less
-    out |= 255 << (50 if flip else 58)
-    for i, a in enumerate(alpha):
-        shift = 2 * i + (i == 0)
-        out |= (((color >> (4 * i) & 15) + 2) // 5) << (65 + shift)
-        out |= ((255 - a if flip else a) // 85) << (96 + shift)
-    return out.to_bytes(16, 'little')
-
-
 def pipe_rows(x, g):
     im = pipe(x, g)
     left = x * BLOCKS // W * 4
@@ -253,16 +234,17 @@ def pipe_rows(x, g):
     # Three horizontal samples give the edge four coverage levels as it scrolls.
     alpha = im.getchannel('A').resize((3 * FIELD, FIELD), Image.Resampling.NEAREST)
     alpha = alpha.resize((FIELD, FIELD), Image.Resampling.BOX).crop(crop)
-    masks = np.asarray(alpha).reshape(BLOCKS, 4, PATCH, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
-    patch.putalpha(255)
-    data = picture.bc7(np.asarray(patch))
-    blocks = []
-    for i, mask in zip(picture.tile_order(PATCH, BLOCKS), masks):
-        b = data[i*16:i*16+16]
-        a = mask.tobytes()
-        if a == bytes(16): b = b'\x40' + bytes(15)   # transparent mode 6
-        elif a != b'\xff' * 16: b = edge_block(b, a)
-        blocks.append(b)
+    patch.putalpha(alpha)
+    # FruitBasket 0.2.4 rejects the whole live frame if any block isn't BC7 mode 6.
+    # Mode 6 shares an index for colour and alpha. Give each edge block one shade
+    # so the index tracks coverage. Even RGB keeps the transparent endpoint at alpha 0.
+    pixels = np.array(patch)
+    tiles = pixels.reshape(BLOCKS, 4, PATCH, 4, 4).transpose(0, 2, 1, 3, 4)
+    edge = tiles[..., 3].min(axis=(2, 3)) < 255
+    rgb = tiles[..., :3]
+    rgb[edge] = rgb[edge].mean(axis=(1, 2), keepdims=True).astype(np.uint8) & 0xfe
+    data = picture.bc7(pixels)
+    blocks = [data[i*16:i*16+16] for i in picture.tile_order(PATCH, BLOCKS)]
     return [b''.join(blocks[i:i+PATCH]) for i in range(0, len(blocks), PATCH)]
 
 
@@ -275,6 +257,7 @@ def field_h(path):
     patches = [[[rows.setdefault(r, len(rows)) for r in pipe_rows(s * SCROLL, g)]
                 for g in range(NGAP)] for s in range(period)]
     assert len(rows) <= 256
+    assert all((b & 0x7f) == 0x40 for row in rows for b in row[::16]), 'live pages need BC7 mode 6 throughout'
     with open(path, 'w') as f:
         f.write('// generated by layout.py: 4 x 4 BC7 blocks, indexed by scroll step and gap\n')
         def table(typ, name, values):
