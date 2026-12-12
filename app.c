@@ -78,7 +78,10 @@ static void sound_stop(void) {
 
 static void sound_begin(double now) {
     if (phone_shown() != 1) { sound_stop(); return; }
-    if (stream <= 0) stream = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN);
+    if (stream <= 0) {
+        stream = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN);
+        static int said; if (stream > 0 || !said) { said = 1; phone_log("sound: %s (host caps %x)", stream > 0 ? "on" : "not available", phone_host_caps()); }
+    }
     int64_t frame = (int64_t)(now * 48000);
     if (cursor < frame) cursor = frame;   // skip missed samples after a stall
 }
@@ -105,7 +108,8 @@ static void sound_push(double now) {
             int v = mix[i] / 2;
             pcm[i] = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
         }
-        phone_audio_write(stream, pcm, n);
+        int w = phone_audio_write(stream, pcm, n);
+        static int logged; if (logged < 3) { logged++; phone_log("sound: wrote %d of %d frames", w, n); }
         cursor += n;
     }
 }
