@@ -23,4 +23,9 @@ make release
 
 The installer is in `release/install-gullybird.elf`.
 
+The bundled SDK builds a silent game. Sound needs FFmpeg and the unreleased
+[FruitBasket app-audio branch](https://github.com/hadobedo/FruitBasket/tree/app-audio)
+both for the build and on the console. With that checkout next to GullyBird,
+run `make FRUITBASKET=../FruitBasket`. The sound build goes in `build/audio/`.
+
 [GPL-3.0](LICENSE)

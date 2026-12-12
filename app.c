@@ -54,6 +54,68 @@ static int g_pose = -1, g_sent = -1;   // the pose now, the pose the host has
 static double g_tsent;         // when the pose last went out
 static char g_bestf[160];
 
+enum { WING, UI, POINT, SMACK, DIE, N_SOUNDS };
+#ifdef PHONE_AUDIO_APP_SHOWN
+#include "sounds.h"
+
+#define CLIP(name) { pcm_##name, sizeof pcm_##name / 4 }
+static const struct { const int16_t *pcm; int frames; } clips[N_SOUNDS] = {
+    CLIP(tapwing), CLIP(uisound), CLIP(point), CLIP(smack), CLIP(die)
+};
+static int stream;
+static int64_t cursor, starts[N_SOUNDS];
+
+static void sound(int id, int delay_ms) {
+    if (stream > 0) starts[id] = cursor + delay_ms * 48;
+}
+
+static void sound_stop(void) {
+    if (stream > 0) phone_audio_close(stream);
+    stream = 0;
+    memset(starts, 0, sizeof starts);
+    cursor = 0;
+}
+
+static void sound_begin(double now) {
+    if (phone_shown() != 1) { sound_stop(); return; }
+    if (stream <= 0) stream = phone_audio_open(PHONE_AUDIO_TV | PHONE_AUDIO_PAD | PHONE_AUDIO_APP_SHOWN);
+    int64_t frame = (int64_t)(now * 48000);
+    if (cursor < frame) cursor = frame;   // skip missed samples after a stall
+}
+
+static void sound_push(double now) {
+    // Keep 20 ms ahead, at most two nonblocking writes per tick.
+    int64_t end = (int64_t)(now * 48000) + 960;
+    while (stream > 0 && cursor < end) {
+        int n = end - cursor > 480 ? 480 : (int)(end - cursor);
+        int mix[960] = {0}, active = 0;
+        for (int k = 0; k < N_SOUNDS; k++) {
+            if (!starts[k]) continue;
+            int64_t pos = cursor - starts[k];
+            if (pos >= clips[k].frames) { starts[k] = 0; continue; }
+            active = 1;
+            for (int i = pos < 0 ? -pos : 0; i < n && pos + i < clips[k].frames; i++) {
+                mix[2*i] += clips[k].pcm[2*(pos+i)];
+                mix[2*i+1] += clips[k].pcm[2*(pos+i)+1];
+            }
+        }
+        if (!active) break;
+        int16_t pcm[960];
+        for (int i = 0; i < 2*n; i++) {
+            int v = mix[i] / 2;
+            pcm[i] = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+        }
+        phone_audio_write(stream, pcm, n);
+        cursor += n;
+    }
+}
+#else
+static void sound(int id, int delay_ms) {}
+static void sound_stop(void) {}
+static void sound_begin(double now) {}
+static void sound_push(double now) {}
+#endif
+
 static long tower_x(long j) { return j * G_TOWER_D - g_t * G_SCROLL; }
 static int gap_of(long j) {
     while (g_made < j) g_gap[++g_made & 63] = rand() % G_NGAP;   // an independent gap per pipe
@@ -161,16 +223,22 @@ static void step(double now) {     // one reFlappy frame, in its order: the worl
         return;
     }
     if (g_state == PLAY) {            // a point when the pipe's left edge reaches the bird's
-        while (tower_x(g_next) <= G_BIRD_X) { g_score++; g_next++; }
+        while (tower_x(g_next) <= G_BIRD_X) { g_score++; g_next++; sound(POINT, 0); }
     }
     g_pv += g_pg;
     if (g_pv > 7.0) g_pv = 7.0;
+    int prev_y = g_py, floor_y = (G_LAND_Y - G_BIRD_H) / 3;
     g_py = (int)(g_py + g_pv);
-    if (g_py > (G_LAND_Y - G_BIRD_H) / 3) { g_py = (G_LAND_Y - G_BIRD_H) / 3; g_pg = 0; g_pv = 0; }
+    if (g_py > floor_y) { g_py = floor_y; g_pg = 0; g_pv = 0; }
     g_y = g_py * 3.0;
-    if (g_state == DEAD) return;      // the bird drops to the water; the world stopped on the hit
+    if (g_state == DEAD) {   // another impact when the bird drops from a tower to the water
+        if (prev_y < floor_y && g_py == floor_y) sound(SMACK, 0);
+        return;
+    }
     if (crashed()) {
         g_state = DEAD; g_tdead = now;
+        sound(SMACK, 0);
+        sound(DIE, 120);
         if (g_score > g_best) { g_best = g_score; FILE *f = fopen(g_bestf, "w"); if (f) { fprintf(f, "%d\n", g_best); fclose(f); } }
         phone_log("crash: score %d, best %d", g_score, g_best);
     }
@@ -196,14 +264,17 @@ static void tap(double now) {
             g_next = g_first; g_made = g_first - 1; g_gap[g_made & 63] = rand() % G_NGAP;
             g_y = START_Y; g_py = (int)(START_Y / 3.0);   // the bob is only drawn
         }
+        if (g_state != PLAY) sound(UI, 0);
         g_state = PLAY;
-        if (g_py >= 0) { g_pv = -4.3; g_pg = 0.26; g_ftap = 0; }   // reFlappy refuses a flap above the top
+        if (g_py >= 0) { g_pv = -4.3; g_pg = 0.26; g_ftap = 0; sound(WING, 0); }   // reFlappy refuses a flap above the top
     } else if (now - g_tdead >= RETRY_S) {
+        sound(UI, 0);
         g_state = READY; g_y = START_Y; g_py = 246; g_pv = 0; g_pg = 1.0; g_bob = 0; g_first = 1L << 40; g_next = 0;
     }
 }
 
 void app_tick(double now) {
+    sound_begin(now);
     int field = phone_live_picture_supported(), visible = phone_live_picture_visible();
     int on_game_page = phone_live() && phone_shown() != 0 && (!field || visible);
     if (g_state == PLAY && !on_game_page) g_state = PAUSED;
@@ -219,6 +290,7 @@ void app_tick(double now) {
     g_acc += now - g_tprev; g_tprev = now;
     if (g_acc > MAX_STEPS * PDT) g_acc = MAX_STEPS * PDT;
     for (; g_acc >= PDT; g_acc -= PDT) step(now);
+    sound_push(now);
     push(now);
     if (phone_live() && (phone_host_caps() & PH_CAP_EXT)) phone_variant(!field);
     // The live page owns slot 0. Only the gull goes in the commit with its position.
@@ -229,6 +301,7 @@ void app_tick(double now) {
 }
 
 void app_event(int ev) {
+    if (ev == PHONE_EV_HIDDEN) sound_stop();
     double now = phone_now();
     if (ev == PHONE_EV_SHOWN || ev == PHONE_EV_PAGE(0) || ev == PHONE_EV_PAGE(1)) {
         if (ev != PHONE_EV_SHOWN && g_state == PLAY) g_state = PAUSED;

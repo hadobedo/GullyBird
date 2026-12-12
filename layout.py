@@ -12,11 +12,12 @@ from math import gcd
 import numpy as np
 from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, 'FruitBasket/sdk/layout'))
+FB = os.path.join(HERE, os.environ.get('FRUITBASKET', 'FruitBasket'))
+sys.path.insert(0, os.path.join(FB, 'sdk/layout'))
 from phonekit import App, look, picture
 from phonekit.look import pt
 from phonekit.ui import *
-sys.path.insert(0, os.path.join(HERE, 'FruitBasket/apps'))
+sys.path.insert(0, os.path.join(FB, 'apps'))
 from author import ABOUT, CREDITS
 
 W = 864                     # field width
