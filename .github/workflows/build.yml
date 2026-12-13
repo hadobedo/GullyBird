@@ -17,7 +17,7 @@ jobs:
         with:
           submodules: recursive
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm python3-numpy python3-pil
+        run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm ffmpeg python3-numpy python3-pil
       - name: PS5 payload SDK
         run: |
           curl -sSfL -o "$RUNNER_TEMP/sdk.zip" "https://github.com/ps5-payload-dev/sdk/releases/download/$PS5_SDK_VERSION/ps5-payload-sdk.zip"
