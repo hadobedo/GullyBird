@@ -4,18 +4,51 @@ on:
     branches: ['**']
     tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '40 6 * * 1'
   workflow_dispatch:
+    inputs:
+      fruitbasket:
+        description: FruitBasket SDK to build against
+        type: choice
+        options: [latest, pinned]
+        default: latest
+# Builds get read access only. The release job below asks for more, and only runs for tag pushes.
 permissions:
-  contents: write
+  contents: read
 env:
   PS5_SDK_VERSION: v0.50
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      latest: ${{ steps.fb.outputs.latest }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
+      # Pushes, pull requests and tags build the pinned submodule. Scheduled runs and manual runs build the latest
+      # stable FruitBasket release instead (never main), to catch breakage early. Those builds are never published.
+      - name: FruitBasket SDK
+        id: fb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.fruitbasket != 'pinned') }}
+        run: |
+          if [ "$LATEST" = true ]; then
+            out=$(.github/fruitbasket.sh latest)
+            read -r tag sha <<<"$out"
+            .github/fruitbasket.sh use FruitBasket "$tag"
+            source="latest stable release"
+          else
+            source="pinned submodule"
+          fi
+          sha=$(git -C FruitBasket rev-parse HEAD)
+          version=$(.github/fruitbasket.sh name "$sha")
+          echo "::notice title=FruitBasket SDK::$version ($sha) from the $source"
+          echo "FruitBasket SDK: **$version** \`$sha\` from the $source" >> "$GITHUB_STEP_SUMMARY"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -yq clang lld llvm ffmpeg python3-numpy python3-pil
       - name: PS5 payload SDK
@@ -27,11 +60,32 @@ jobs:
       - name: Installer
         run: make release
       - uses: actions/upload-artifact@v4
+        if: steps.fb.outputs.latest != 'true'
         with:
           name: gullybird
           path: release/install-gullybird.elf
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.latest != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Pinned FruitBasket is not behind the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/fruitbasket.sh check-pin FruitBasket
+      - uses: actions/download-artifact@v4
+        with:
+          name: gullybird
+          path: release
       - name: Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,7 +98,6 @@ jobs:
           grep -q '[^[:space:]]' "$notes"
           gh release create "$GITHUB_REF_NAME" release/install-gullybird.elf --title "Gully Bird $GITHUB_REF_NAME" --notes-file "$notes"
       - name: Store
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.STORE_TOKEN }}
         run: |

@@ -1,6 +1,8 @@
 APP := gullybird
 # Page 0 is the game. Page 1 is About.
-APP_CFLAGS := -DPHONE_LIVE_PAGE=0 -DPHONE_LIVE_PAD=1 -DPHONE_TICK_S=0.0167
+# PHONE_CLOSE_ON_EXIT: leaving the game frees its app slot (FruitBasket 0.3.0 SDK and host; older ones ignore it).
+# Start it again from FruitBasket's Installed.
+APP_CFLAGS := -DPHONE_LIVE_PAGE=0 -DPHONE_LIVE_PAD=1 -DPHONE_TICK_S=0.0167 -DPHONE_CLOSE_ON_EXIT=1
 export FRUITBASKET ?= FruitBasket
 AUDIO := $(wildcard $(FRUITBASKET)/sdk/runtime/audio_proto.h)
 ifneq ($(AUDIO),)

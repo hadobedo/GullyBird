@@ -51,7 +51,7 @@ assert COLS * COL_W == W and COL_W <= TOWER_D - TOWER_W, 'two pipes must never o
 assert (ROWS - 1) * BIRD_STEP + (LAYERS - 1) * FINE + BIRD_H == LAND_Y
 
 app = App(name='Gully Bird', slug='gullybird', glyph='audio_play', icon=os.path.join(ART, 'icon.png'), about=ABOUT, credits=CREDITS, no_credits=(0,),
-          version='0.1.2', changes='Sounds for your flaps, points and crashes (needs FruitBasket 0.2.8)',
+          version='0.1.3', changes='Closes when you leave it, so it no longer takes up an app slot (needs FruitBasket 0.3.0). Open it again from Installed > Start',
           description='Fly a gull through the gaps between beach towers. One button.', **look.app_args())
 look.use(app, {0: app.name})
 
